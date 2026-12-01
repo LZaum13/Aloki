@@ -353,3 +353,674 @@ class AppController:
         def recarregar():
             for i in tv.get_children():
                 tv.delete(i)
+            for row in self.db.listar_salas_detalhado():
+                tv.insert("", "end", values=row)
+            ent_num.delete(0, tk.END)
+            ent_cap.delete(0, tk.END)
+            list_rec.selection_clear(0, tk.END)
+            id_em_edicao.set(0)
+
+        def salvar():
+            try:
+                n = ent_num.get().strip()
+                cap = int(ent_cap.get())
+                if not n:
+                    messagebox.showwarning("Aviso", "Informe o número ou nome da sala.")
+                    return
+                ids_rec = [recursos_map[idx] for idx in list_rec.curselection()]
+                self.db.salvar_sala(n, cap, ids_rec, id_em_edicao.get())
+                recarregar()
+            except ValueError:
+                messagebox.showerror("Erro", "A capacidade deve ser numérica.")
+
+        def editar():
+            sel = tv.focus()
+            if not sel:
+                return
+            v = tv.item(sel, "values")
+            id_sala = int(v[0])
+            id_em_edicao.set(id_sala)
+            ent_num.delete(0, tk.END)
+            ent_num.insert(0, v[1])
+            ent_cap.delete(0, tk.END)
+            ent_cap.insert(0, v[2].replace(" alunos", ""))
+            list_rec.selection_clear(0, tk.END)
+            recs_atuais = self.db.listar_recursos_sala(id_sala)
+            for idx, id_r in recursos_map.items():
+                if id_r in recs_atuais:
+                    list_rec.selection_set(idx)
+
+        def excluir():
+            sel = tv.focus()
+            if not sel:
+                return
+            if messagebox.askyesno("Confirmar", "Deseja excluir esta sala?"):
+                ok, msg = self.db.excluir_sala(int(tv.item(sel, "values")[0]))
+                if not ok:
+                    messagebox.showerror("Erro", msg)
+                recarregar()
+
+        fb = tk.Frame(f, bg="white")
+        fb.grid(row=0, column=6, padx=15, sticky="n", pady=5)
+        tk.Button(fb, text="Gravar", command=salvar, bg="#10B981", fg="white", relief="flat", width=8).pack(pady=2)
+        tk.Button(fb, text="Editar", command=editar, bg="#3B82F6", fg="white", relief="flat", width=8).pack(pady=2)
+        tk.Button(fb, text="Apagar", command=excluir, bg="#EF4444", fg="white", relief="flat", width=8).pack(pady=2)
+
+        carregar_listbox()
+        recarregar()
+
+    def tela_professores(self):
+        self.limpar_content()
+        tk.Label(self.content, text="Gestão de Professores (Cadastro Exclusivo Coordenação)",
+                 font=("Arial", 16, "bold"), bg="#F3F4F6").pack(pady=10)
+
+        f = tk.Frame(self.content, bg="white", padx=20, pady=20)
+        f.pack(fill="x", padx=20)
+
+        tk.Label(f, text="Nome:", bg="white").grid(row=0, column=0, pady=4, sticky="e")
+        ent_nome = ttk.Entry(f, width=22)
+        ent_nome.grid(row=0, column=1, padx=5, pady=4)
+
+        tk.Label(f, text="Sobrenome:", bg="white").grid(row=0, column=2, pady=4, sticky="e")
+        ent_sobrenome = ttk.Entry(f, width=22)
+        ent_sobrenome.grid(row=0, column=3, padx=5, pady=4)
+
+        tk.Label(f, text="Usuário:", bg="white").grid(row=1, column=0, pady=4, sticky="e")
+        ent_usuario = ttk.Entry(f, width=22)
+        ent_usuario.grid(row=1, column=1, padx=5, pady=4)
+
+        tk.Label(f, text="Senha:", bg="white").grid(row=1, column=2, pady=4, sticky="e")
+        ent_senha = ttk.Entry(f, width=22, show="*")
+        ent_senha.grid(row=1, column=3, padx=5, pady=4)
+
+        id_em_edicao = tk.IntVar(value=0)
+        dados_profs_cache = {}
+
+        tv = ttk.Treeview(
+            self.content,
+            columns=("ID", "Professor", "Usuário", "Turmas Ministradas"),
+            show="headings"
+        )
+        tv["displaycolumns"] = ("Professor", "Usuário", "Turmas Ministradas")
+        for col in tv["displaycolumns"]:
+            tv.heading(col, text=col)
+        tv.pack(fill="both", expand=True, padx=20, pady=10)
+
+        def recarregar():
+            for i in tv.get_children():
+                tv.delete(i)
+            dados_profs_cache.clear()
+            for p in self.db.listar_professores():
+                dados_profs_cache[p[0]] = p
+            for row in self.db.listar_professores_detalhado():
+                tv.insert("", "end", values=row)
+            ent_nome.delete(0, tk.END)
+            ent_sobrenome.delete(0, tk.END)
+            ent_usuario.delete(0, tk.END)
+            ent_senha.delete(0, tk.END)
+            id_em_edicao.set(0)
+
+        def salvar():
+            nome = ent_nome.get().strip()
+            sobrenome = ent_sobrenome.get().strip()
+            usuario = ent_usuario.get().strip()
+            senha = ent_senha.get().strip()
+            if not (nome and sobrenome and usuario and senha):
+                messagebox.showwarning("Aviso", "Preencha Nome, Sobrenome, Usuário e Senha.")
+                return
+            ok, msg = self.db.salvar_professor(nome, sobrenome, usuario, senha, id_em_edicao.get())
+            if not ok:
+                messagebox.showerror("Erro", msg)
+            recarregar()
+
+        def editar():
+            sel = tv.focus()
+            if not sel:
+                return
+            id_prof = int(tv.item(sel, "values")[0])
+            p = dados_profs_cache.get(id_prof)
+            if not p:
+                return
+            id_em_edicao.set(id_prof)
+            ent_nome.delete(0, tk.END); ent_nome.insert(0, p[1])
+            ent_sobrenome.delete(0, tk.END); ent_sobrenome.insert(0, p[2])
+            ent_usuario.delete(0, tk.END); ent_usuario.insert(0, p[3])
+            ent_senha.delete(0, tk.END); ent_senha.insert(0, p[4])
+
+        def excluir():
+            sel = tv.focus()
+            if not sel:
+                return
+            if messagebox.askyesno("Confirmar", "Deseja excluir este professor e o acesso dele?"):
+                ok, msg = self.db.excluir_professor(int(tv.item(sel, "values")[0]))
+                if not ok:
+                    messagebox.showerror("Erro", msg)
+                recarregar()
+
+        fb = tk.Frame(f, bg="white")
+        fb.grid(row=0, column=4, rowspan=2, padx=15)
+        tk.Button(fb, text="Gravar", command=salvar, bg="#10B981", fg="white", relief="flat", width=8).pack(side="left", padx=2)
+        tk.Button(fb, text="Editar", command=editar, bg="#3B82F6", fg="white", relief="flat", width=8).pack(side="left", padx=2)
+        tk.Button(fb, text="Apagar", command=excluir, bg="#EF4444", fg="white", relief="flat", width=8).pack(side="left", padx=2)
+        recarregar()
+
+    def tela_disciplinas(self):
+        self.limpar_content()
+        tk.Label(self.content, text="Gestão de Disciplinas e Recursos Exigidos", font=("Arial", 16, "bold"), bg="#F3F4F6").pack(pady=10)
+
+        f = tk.Frame(self.content, bg="white", padx=20, pady=20)
+        f.pack(fill="x", padx=20)
+
+        tk.Label(f, text="Nome da Disciplina:", bg="white").grid(row=0, column=0, sticky="n", pady=5)
+        ent_nome = ttk.Entry(f, width=30)
+        ent_nome.grid(row=0, column=1, padx=5, sticky="n", pady=5)
+
+        tk.Label(f, text="Recursos Exigidos\n(Ctrl p/ vários):", bg="white").grid(row=0, column=2, sticky="n", pady=5)
+        f_list = tk.Frame(f)
+        f_list.grid(row=0, column=3, padx=5)
+        scroll = tk.Scrollbar(f_list)
+        scroll.pack(side="right", fill="y")
+        list_rec = tk.Listbox(f_list, selectmode=tk.MULTIPLE, yscrollcommand=scroll.set, height=4, exportselection=False)
+        list_rec.pack(side="left")
+        scroll.config(command=list_rec.yview)
+
+        id_em_edicao = tk.IntVar(value=0)
+        recursos_map = {}
+
+        tv = ttk.Treeview(
+            self.content,
+            columns=("ID", "Disciplina", "Recursos Exigidos", "Salas Compatíveis"),
+            show="headings"
+        )
+        tv["displaycolumns"] = ("Disciplina", "Recursos Exigidos", "Salas Compatíveis")
+        for col in tv["displaycolumns"]:
+            tv.heading(col, text=col)
+        tv.pack(fill="both", expand=True, padx=20, pady=10)
+
+        def carregar_listbox():
+            list_rec.delete(0, tk.END)
+            recursos_map.clear()
+            for idx, row in enumerate(self.db.listar_recursos()):
+                list_rec.insert(tk.END, row[1])
+                recursos_map[idx] = row[0]
+
+        def recarregar():
+            for i in tv.get_children():
+                tv.delete(i)
+            for row in self.db.listar_disciplinas_detalhado():
+                tv.insert("", "end", values=row)
+            ent_nome.delete(0, tk.END)
+            list_rec.selection_clear(0, tk.END)
+            id_em_edicao.set(0)
+
+        def salvar():
+            n = ent_nome.get().strip()
+            if not n:
+                return
+            ids_rec = [recursos_map[idx] for idx in list_rec.curselection()]
+            self.db.salvar_disciplina(n, ids_rec, id_em_edicao.get())
+            recarregar()
+
+        def editar():
+            sel = tv.focus()
+            if not sel:
+                return
+            v = tv.item(sel, "values")
+            id_disc = int(v[0])
+            id_em_edicao.set(id_disc)
+            ent_nome.delete(0, tk.END)
+            ent_nome.insert(0, v[1])
+            list_rec.selection_clear(0, tk.END)
+            recs_atuais = self.db.listar_recursos_disciplina(id_disc)
+            for idx, id_r in recursos_map.items():
+                if id_r in recs_atuais:
+                    list_rec.selection_set(idx)
+
+        def excluir():
+            sel = tv.focus()
+            if not sel:
+                return
+            if messagebox.askyesno("Confirmar", "Deseja excluir esta disciplina?"):
+                ok, msg = self.db.excluir_disciplina(int(tv.item(sel, "values")[0]))
+                if not ok:
+                    messagebox.showerror("Erro", msg)
+                recarregar()
+
+        fb = tk.Frame(f, bg="white")
+        fb.grid(row=0, column=4, padx=15, sticky="n", pady=5)
+        tk.Button(fb, text="Gravar", command=salvar, bg="#10B981", fg="white", relief="flat", width=8).pack(pady=2)
+        tk.Button(fb, text="Editar", command=editar, bg="#3B82F6", fg="white", relief="flat", width=8).pack(pady=2)
+        tk.Button(fb, text="Apagar", command=excluir, bg="#EF4444", fg="white", relief="flat", width=8).pack(pady=2)
+
+        carregar_listbox()
+        recarregar()
+
+    def tela_turmas(self):
+        self.limpar_content()
+        tk.Label(self.content, text="Gestão de Turmas", font=("Arial", 16, "bold"), bg="#F3F4F6").pack(pady=10)
+
+        f = tk.Frame(self.content, bg="white", padx=20, pady=20)
+        f.pack(fill="x", padx=20)
+
+        tk.Label(f, text="Disciplina:", bg="white").grid(row=0, column=0)
+        cb_disc = ttk.Combobox(f, width=22, state="readonly")
+        cb_disc.grid(row=0, column=1, padx=5)
+
+        tk.Label(f, text="Qtd. Alunos:", bg="white").grid(row=0, column=2)
+        ent_alu = ttk.Entry(f, width=10)
+        ent_alu.grid(row=0, column=3, padx=5)
+
+        tk.Label(f, text="Professor:", bg="white").grid(row=0, column=4)
+        cb_prof = ttk.Combobox(f, width=24, state="readonly")
+        cb_prof.grid(row=0, column=5, padx=5)
+
+        id_em_edicao = tk.IntVar(value=0)
+        mapa_disc, mapa_prof = {}, {}
+
+        tv = ttk.Treeview(
+            self.content,
+            columns=("ID", "Disciplina", "Vagas", "Professor", "Recursos Exigidos"),
+            show="headings"
+        )
+        tv["displaycolumns"] = ("Disciplina", "Vagas", "Professor", "Recursos Exigidos")
+        for col in tv["displaycolumns"]:
+            tv.heading(col, text=col)
+        tv.pack(fill="both", expand=True, padx=20, pady=10)
+
+        def carregar_combos():
+            mapa_disc.clear()
+            mapa_disc.update({d[1]: d[0] for d in self.db.listar_disciplinas()})
+            cb_disc['values'] = list(mapa_disc.keys())
+
+            mapa_prof.clear()
+            mapa_prof.update({f"{p[1]} {p[2]}": p[0] for p in self.db.listar_professores()})
+            cb_prof['values'] = list(mapa_prof.keys())
+
+        def recarregar():
+            for i in tv.get_children():
+                tv.delete(i)
+            for row in self.db.listar_turmas_detalhado():
+                tv.insert("", "end", values=row)
+            cb_disc.set('')
+            ent_alu.delete(0, tk.END)
+            cb_prof.set('')
+            id_em_edicao.set(0)
+
+        def salvar():
+            try:
+                self.db.salvar_turma(mapa_disc[cb_disc.get()], int(ent_alu.get()), mapa_prof[cb_prof.get()], id_em_edicao.get())
+                recarregar()
+            except (ValueError, KeyError):
+                messagebox.showerror("Erro", "Preencha todos os campos corretamente.")
+
+        def editar():
+            sel = tv.focus()
+            if not sel:
+                return
+            v = tv.item(sel, "values")
+            id_em_edicao.set(int(v[0]))
+            cb_disc.set(v[1])
+            ent_alu.delete(0, tk.END)
+            ent_alu.insert(0, v[2].replace(" vagas", ""))
+            cb_prof.set(v[3])
+
+        def excluir():
+            sel = tv.focus()
+            if not sel:
+                return
+            if messagebox.askyesno("Confirmar", "Deseja excluir esta turma?"):
+                ok, msg = self.db.excluir_turma(int(tv.item(sel, "values")[0]))
+                if not ok:
+                    messagebox.showerror("Erro", msg)
+                recarregar()
+
+        fb = tk.Frame(f, bg="white")
+        fb.grid(row=0, column=6, padx=15)
+        tk.Button(fb, text="Gravar", command=salvar, bg="#10B981", fg="white", relief="flat", width=8).pack(side="left", padx=2)
+        tk.Button(fb, text="Editar", command=editar, bg="#3B82F6", fg="white", relief="flat", width=8).pack(side="left", padx=2)
+        tk.Button(fb, text="Apagar", command=excluir, bg="#EF4444", fg="white", relief="flat", width=8).pack(side="left", padx=2)
+
+        carregar_combos()
+        recarregar()
+
+    def tela_alunos(self):
+        self.limpar_content()
+        tk.Label(self.content, text="Gestão de Alunos", font=("Arial", 16, "bold"), bg="#F3F4F6").pack(pady=10)
+
+        f = tk.Frame(self.content, bg="white", padx=20, pady=20)
+        f.pack(fill="x", padx=20)
+
+        tk.Label(f, text="Nome:", bg="white").grid(row=0, column=0, pady=4, sticky="e")
+        ent_nome = ttk.Entry(f, width=20)
+        ent_nome.grid(row=0, column=1, padx=5, pady=4)
+
+        tk.Label(f, text="Sobrenome:", bg="white").grid(row=0, column=2, pady=4, sticky="e")
+        ent_sobrenome = ttk.Entry(f, width=20)
+        ent_sobrenome.grid(row=0, column=3, padx=5, pady=4)
+
+        tk.Label(f, text="Matrícula (opc.):", bg="white").grid(row=0, column=4, pady=4, sticky="e")
+        ent_mat = ttk.Entry(f, width=14)
+        ent_mat.grid(row=0, column=5, padx=5, pady=4)
+
+        tk.Label(f, text="Usuário:", bg="white").grid(row=1, column=0, pady=4, sticky="e")
+        ent_usuario = ttk.Entry(f, width=20)
+        ent_usuario.grid(row=1, column=1, padx=5, pady=4)
+
+        tk.Label(f, text="Senha:", bg="white").grid(row=1, column=2, pady=4, sticky="e")
+        ent_senha = ttk.Entry(f, width=20, show="*")
+        ent_senha.grid(row=1, column=3, padx=5, pady=4)
+
+        id_em_edicao = tk.IntVar(value=0)
+        dados_alunos_cache = {}
+
+        tv = ttk.Treeview(
+            self.content,
+            columns=("ID", "Matrícula", "Aluno", "Usuário", "Disciplinas Matriculadas"),
+            show="headings"
+        )
+        tv["displaycolumns"] = ("Matrícula", "Aluno", "Usuário", "Disciplinas Matriculadas")
+        for col in tv["displaycolumns"]:
+            tv.heading(col, text=col)
+        tv.pack(fill="both", expand=True, padx=20, pady=10)
+
+        def recarregar():
+            for i in tv.get_children():
+                tv.delete(i)
+            dados_alunos_cache.clear()
+            for a in self.db.listar_alunos():
+                dados_alunos_cache[a[0]] = a
+            for row in self.db.listar_alunos_detalhado():
+                tv.insert("", "end", values=row)
+            ent_mat.delete(0, tk.END)
+            ent_nome.delete(0, tk.END)
+            ent_sobrenome.delete(0, tk.END)
+            ent_usuario.delete(0, tk.END)
+            ent_senha.delete(0, tk.END)
+            id_em_edicao.set(0)
+
+        def salvar():
+            mat = ent_mat.get().strip()
+            nome = ent_nome.get().strip()
+            sobrenome = ent_sobrenome.get().strip()
+            usuario = ent_usuario.get().strip()
+            senha = ent_senha.get().strip()
+            if not (nome and sobrenome and usuario and senha):
+                messagebox.showwarning("Aviso", "Preencha Nome, Sobrenome, Usuário e Senha.")
+                return
+            ok, msg = self.db.salvar_aluno(mat, nome, sobrenome, usuario, senha, id_em_edicao.get())
+            if not ok:
+                messagebox.showerror("Erro", msg)
+            recarregar()
+
+        def editar():
+            sel = tv.focus()
+            if not sel:
+                return
+            id_aluno = int(tv.item(sel, "values")[0])
+            a = dados_alunos_cache.get(id_aluno)
+            if not a:
+                return
+            id_em_edicao.set(id_aluno)
+            ent_mat.delete(0, tk.END); ent_mat.insert(0, a[1])
+            ent_nome.delete(0, tk.END); ent_nome.insert(0, a[2])
+            ent_sobrenome.delete(0, tk.END); ent_sobrenome.insert(0, a[3])
+            ent_usuario.delete(0, tk.END); ent_usuario.insert(0, a[4])
+            ent_senha.delete(0, tk.END); ent_senha.insert(0, a[5])
+
+        def excluir():
+            sel = tv.focus()
+            if not sel:
+                return
+            if messagebox.askyesno("Confirmar", "Deseja excluir este aluno?"):
+                self.db.excluir_aluno(int(tv.item(sel, "values")[0]))
+                recarregar()
+
+        fb = tk.Frame(f, bg="white")
+        fb.grid(row=0, column=6, rowspan=2, padx=15)
+        tk.Button(fb, text="Gravar", command=salvar, bg="#10B981", fg="white", relief="flat", width=8).pack(side="left", padx=2)
+        tk.Button(fb, text="Editar", command=editar, bg="#3B82F6", fg="white", relief="flat", width=8).pack(side="left", padx=2)
+        tk.Button(fb, text="Apagar", command=excluir, bg="#EF4444", fg="white", relief="flat", width=8).pack(side="left", padx=2)
+        recarregar()
+
+    def tela_matriculas(self):
+        self.limpar_content()
+        tk.Label(self.content, text="Matrículas (Vincular Aluno à Turma)", font=("Arial", 16, "bold"), bg="#F3F4F6").pack(pady=10)
+
+        f = tk.Frame(self.content, bg="white", padx=20, pady=20)
+        f.pack(fill="x", padx=20)
+
+        tk.Label(f, text="Aluno:", bg="white").grid(row=0, column=0)
+        cb_aluno = ttk.Combobox(f, width=32, state="readonly")
+        cb_aluno.grid(row=0, column=1, padx=5)
+
+        tk.Label(f, text="Turma:", bg="white").grid(row=0, column=2)
+        cb_turma = ttk.Combobox(f, width=36, state="readonly")
+        cb_turma.grid(row=0, column=3, padx=5)
+
+        mapa_aluno, mapa_turma = {}, {}
+
+        tv = ttk.Treeview(
+            self.content,
+            columns=("ID_A", "ID_T", "Matrícula", "Aluno", "Disciplina", "Professor"),
+            show="headings"
+        )
+        tv["displaycolumns"] = ("Matrícula", "Aluno", "Disciplina", "Professor")
+        for col in tv["displaycolumns"]:
+            tv.heading(col, text=col)
+        tv.pack(fill="both", expand=True, padx=20, pady=10)
+
+        def carregar_combos():
+            mapa_aluno.clear()
+            mapa_aluno.update({f"{a[2]} {a[3]} ({a[1]})": a[0] for a in self.db.listar_alunos()})
+            cb_aluno['values'] = list(mapa_aluno.keys())
+
+            mapa_turma.clear()
+            mapa_turma.update({f"{t[1]} — Prof. {t[2]}": t[0] for t in self.db.listar_turmas_resumo()})
+            cb_turma['values'] = list(mapa_turma.keys())
+
+        def recarregar():
+            for i in tv.get_children():
+                tv.delete(i)
+            for row in self.db.listar_matriculas():
+                tv.insert("", "end", values=row)
+
+        def matricular():
+            try:
+                ok, msg = self.db.matricular_aluno(mapa_aluno[cb_aluno.get()], mapa_turma[cb_turma.get()])
+                if not ok:
+                    messagebox.showwarning("Aviso", msg)
+                recarregar()
+            except KeyError:
+                messagebox.showerror("Erro", "Selecione um aluno e uma turma válidos.")
+
+        def remover():
+            sel = tv.focus()
+            if not sel:
+                return
+            v = tv.item(sel, "values")
+            self.db.remover_matricula(int(v[0]), int(v[1]))
+            recarregar()
+
+        fb = tk.Frame(f, bg="white")
+        fb.grid(row=0, column=4, padx=15)
+        tk.Button(fb, text="Matricular", command=matricular, bg="#10B981", fg="white", relief="flat").pack(side="left", padx=5)
+        tk.Button(fb, text="Remover Matrícula", command=remover, bg="#EF4444", fg="white", relief="flat").pack(side="left", padx=5)
+
+        carregar_combos()
+        recarregar()
+
+    # ==========================================
+    # MOTOR DE ALOCAÇÃO E AJUSTE MANUAL (SEM IDs)
+    # ==========================================
+    def tela_gerar_rascunho(self):
+        self.limpar_content()
+        tk.Label(self.content, text="Motor de Alocação e Ajuste Manual", font=("Arial", 16, "bold"), bg="#F3F4F6").pack(pady=10)
+
+        lbl_qualidade = tk.Label(self.content, text="Qualidade: --%", font=("Arial", 12, "bold"), fg="#10B981", bg="#F3F4F6")
+        lbl_qualidade.pack(pady=5)
+
+        btn_frame = tk.Frame(self.content, bg="#F3F4F6")
+        btn_frame.pack(pady=10)
+
+        tv = ttk.Treeview(
+            self.content,
+            columns=("Índice", "Disciplina", "Sala", "Professor", "Dia e Horário", "Preferência"),
+            show="headings"
+        )
+        tv["displaycolumns"] = ("Disciplina", "Sala", "Professor", "Dia e Horário", "Preferência")
+        for col in tv["displaycolumns"]:
+            tv.heading(col, text=col)
+        tv.pack(fill="both", expand=True, padx=20, pady=10)
+
+        def recarregar_tabela_rascunho():
+            for i in tv.get_children():
+                tv.delete(i)
+            turmas_map, salas_map, profs_map, horarios_map, prefs = self.db.obter_mapas_rascunho()
+            preferidos = 0
+            for idx, aloc in enumerate(self.motor.grade_rascunho):
+                eh_pref = (aloc["id_prof"], aloc["id_horario"]) in prefs
+                if eh_pref:
+                    preferidos += 1
+                status_pref = "⭐ Horário Preferido" if eh_pref else "Horário Neutro"
+                tv.insert("", "end", values=(
+                    idx,
+                    turmas_map.get(aloc["id_turma"], "Turma"),
+                    salas_map.get(aloc["id_sala"], "Sala"),
+                    profs_map.get(aloc["id_prof"], "Professor"),
+                    horarios_map.get(aloc["id_horario"], "Horário"),
+                    status_pref
+                ))
+            if self.motor.grade_rascunho:
+                score = round((preferidos / len(self.motor.grade_rascunho)) * 100, 2)
+                self.motor.score_qualidade = score
+                lbl_qualidade.config(text=f"Qualidade: {score}% das preferências atendidas")
+
+        def processar_algoritmo():
+            sucesso, msg = self.motor.gerar_grade_rascunho()
+            if sucesso:
+                recarregar_tabela_rascunho()
+                messagebox.showinfo("Sucesso", msg)
+            else:
+                messagebox.showwarning("Aviso", msg)
+
+        def ajustar_manualmente():
+            sel = tv.focus()
+            if not sel:
+                messagebox.showwarning("Aviso", "Selecione uma aula na tabela para ajustar.")
+                return
+            valores = tv.item(sel, "values")
+            idx_memoria = int(valores[0])
+            aloc_atual = self.motor.grade_rascunho[idx_memoria]
+
+            _, salas_map, _, horarios_map, _ = self.db.obter_mapas_rascunho()
+            inv_salas = {label: s_id for s_id, label in salas_map.items()}
+            inv_horarios = {label: h_id for h_id, label in horarios_map.items()}
+
+            modal = tk.Toplevel(self.root)
+            modal.title("Ajuste Manual da Grade")
+            modal.geometry("380x260")
+            modal.configure(bg="white")
+
+            tk.Label(modal, text=f"Disciplina: {valores[1]}", bg="white", font=("Arial", 11, "bold")).pack(pady=(15, 5))
+            tk.Label(modal, text=f"Professor: {valores[3]}", bg="white", fg="#4B5563").pack(pady=(0, 12))
+
+            tk.Label(modal, text="Novo Dia e Horário:", bg="white").pack()
+            cb_h = ttk.Combobox(modal, values=list(inv_horarios.keys()), width=38, state="readonly")
+            cb_h.set(horarios_map.get(aloc_atual["id_horario"], ""))
+            cb_h.pack(pady=5)
+
+            tk.Label(modal, text="Nova Sala:", bg="white").pack()
+            cb_s = ttk.Combobox(modal, values=list(inv_salas.keys()), width=38, state="readonly")
+            cb_s.set(salas_map.get(aloc_atual["id_sala"], ""))
+            cb_s.pack(pady=5)
+
+            def confirmar_ajuste():
+                nh = inv_horarios.get(cb_h.get())
+                ns = inv_salas.get(cb_s.get())
+                if not nh or not ns:
+                    return
+                conflito = self.motor._checar_conflito_memoria(nh, ns, aloc_atual['id_prof'])
+                if conflito and (nh != aloc_atual['id_horario'] or ns != aloc_atual['id_sala']):
+                    messagebox.showerror("Erro", "Conflito! Sala ou Professor já ocupados neste horário.")
+                    return
+                self.motor.grade_rascunho[idx_memoria]["id_horario"] = nh
+                self.motor.grade_rascunho[idx_memoria]["id_sala"] = ns
+                recarregar_tabela_rascunho()
+                modal.destroy()
+
+            tk.Button(modal, text="Confirmar Alteração", command=confirmar_ajuste,
+                      bg="#F59E0B", fg="white", relief="flat", pady=6, padx=15).pack(pady=15)
+
+        def confirmar_e_salvar():
+            sucesso, msg = self.motor.salvar_grade_definitiva()
+            if sucesso:
+                messagebox.showinfo("Gravação Concluída", msg)
+                self.tela_consultar_oficial()
+            else:
+                messagebox.showerror("Erro", msg)
+
+        tk.Button(btn_frame, text="1. Gerar Rascunho", command=processar_algoritmo, bg="#3B82F6", fg="white", relief="flat").pack(side="left", padx=5)
+        tk.Button(btn_frame, text="2. Ajustar Selecionada", command=ajustar_manualmente, bg="#F59E0B", fg="white", relief="flat").pack(side="left", padx=5)
+        tk.Button(btn_frame, text="3. Validar e Gravar", command=confirmar_e_salvar, bg="#10B981", fg="white", relief="flat").pack(side="left", padx=5)
+
+    # ==========================================
+    # TELAS DO PROFESSOR E CONSULTA OFICIAL
+    # ==========================================
+    def tela_disponibilidade_prof(self, prof_id):
+        self.limpar_content()
+        tk.Label(self.content, text="Minhas Preferências e Indisponibilidades", font=("Arial", 16, "bold"), bg="#F3F4F6").pack(pady=10)
+
+        tv = ttk.Treeview(self.content, columns=("ID", "Dia da Semana", "Período", "Status"), show="headings")
+        tv["displaycolumns"] = ("Dia da Semana", "Período", "Status")
+        for col in tv["displaycolumns"]:
+            tv.heading(col, text=col)
+        tv.pack(fill="both", expand=True, padx=20, pady=10)
+
+        def recarregar():
+            for i in tv.get_children():
+                tv.delete(i)
+            horarios, bloqueados, preferidos = self.db.obter_disponibilidade_prof(prof_id)
+            for h in horarios:
+                if h[0] in bloqueados:
+                    status = "Bloqueado (Indisponível)"
+                elif h[0] in preferidos:
+                    status = "⭐ Preferência"
+                else:
+                    status = "Livre (Neutro)"
+                tv.insert("", "end", values=(h[0], h[1], f"{h[2]} às {h[3]}", status))
+
+        def ciclar_status():
+            sel = tv.focus()
+            if not sel:
+                return
+            v = tv.item(sel, "values")
+            self.db.ciclar_status_horario_prof(prof_id, int(v[0]), v[3])
+            recarregar()
+
+        tk.Button(self.content, text="Alterar Status (Livre ➔ Bloqueado ➔ Preferência)",
+                  command=ciclar_status, bg="#3B82F6", fg="white", relief="flat", pady=10, padx=20).pack(pady=10)
+        recarregar()
+
+    def tela_consultar_oficial(self, filtro_prof=None, filtro_aluno=None):
+        self.limpar_content()
+        titulo = "Grade Horária Oficial"
+        if filtro_prof:
+            titulo = "Minhas Aulas Alocadas"
+        elif filtro_aluno:
+            titulo = "Minhas Disciplinas Matriculadas"
+
+        tk.Label(self.content, text=titulo, font=("Arial", 16, "bold"), bg="#F3F4F6").pack(pady=20)
+
+        tv = ttk.Treeview(self.content, columns=("Dia", "Período", "Disciplina", "Sala", "Professor"), show="headings")
+        for col in tv["columns"]:
+            tv.heading(col, text=col)
+        tv.pack(fill="both", expand=True, padx=20, pady=20)
+
+        for row in self.db.consultar_grade_oficial(filtro_prof=filtro_prof, filtro_aluno=filtro_aluno):
+            tv.insert("", "end", values=row)
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = AppController(root)
+    root.mainloop()
