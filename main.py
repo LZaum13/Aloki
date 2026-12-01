@@ -8,7 +8,7 @@ class AppController:
     def __init__(self, root):
         self.root = root
         self.root.title("Aloki - Sistema Institucional")
-        self.root.geometry("1100x720")
+        self.root.geometry("1120x720")
 
         self.db = BancoDeDados()
         self.motor = MotorAlocacao(self.db)
@@ -134,11 +134,14 @@ class AppController:
         sidebar.pack(side="left", fill="y")
 
         tk.Label(sidebar, text="ALOKI", font=("Arial", 15, "bold"), bg="#FFFFFF", fg="#1E3A8A").pack(pady=(20, 2))
-        tk.Label(sidebar, text=f"Perfil: {perfil}", font=("Arial", 10, "bold"), bg="#FFFFFF", fg="#3B82F6").pack(pady=(0, 20))
+        nome_usuario = self.db.obter_nome_usuario(user_id)
+        tk.Label(sidebar, text=f"Usuário: {nome_usuario}", font=("Arial", 10, "bold"),
+                 bg="#FFFFFF", fg="#3B82F6", wraplength=200).pack(pady=(0, 20)) 
 
         self.content = tk.Frame(frame, bg="#F3F4F6")
         self.content.pack(side="right", fill="both", expand=True)
 
+        aluno_id = None
         if perfil == "Coordenador":
             self.add_menu_btn(sidebar, "Configurar Horários", self.tela_horarios)
             self.add_menu_btn(sidebar, "Gerenciar Recursos", self.tela_recursos)
@@ -156,13 +159,16 @@ class AppController:
             self.add_menu_btn(sidebar, "Consultar Minhas Aulas", lambda: self.tela_consultar_oficial(filtro_prof=prof_id))
         elif perfil == "Aluno":
             aluno_id = self.db.obter_aluno_id_por_usuario(user_id)
-            self.add_menu_btn(sidebar, "Minhas Disciplinas", lambda: self.tela_consultar_oficial(filtro_aluno=aluno_id))
-            self.add_menu_btn(sidebar, "Consultar Grade Geral", self.tela_consultar_oficial)
+            self.add_menu_btn(sidebar, "Minhas Disciplinas", lambda: self.tela_grade_aluno(aluno_id))
 
         self.add_menu_btn(sidebar, "Sair", self.abrir_login)
         self.trocar_tela(frame)
-        tk.Label(self.content, text=f"Bem-vindo ao Aloki ({perfil})", font=("Arial", 16, "bold"),
-                 fg="#1F2937", bg="#F3F4F6").pack(pady=50)
+
+        if perfil == "Aluno" and aluno_id is not None:
+            self.tela_grade_aluno(aluno_id)
+        else:
+            tk.Label(self.content, text=f"Bem-vindo ao Aloki ({perfil})", font=("Arial", 16, "bold"),
+                     fg="#1F2937", bg="#F3F4F6").pack(pady=50)
 
     def add_menu_btn(self, parent, text, command):
         tk.Button(parent, text=text, command=command, bg="#FFFFFF", fg="#1F2937",
@@ -506,18 +512,23 @@ class AppController:
 
     def tela_disciplinas(self):
         self.limpar_content()
-        tk.Label(self.content, text="Gestão de Disciplinas e Recursos Exigidos", font=("Arial", 16, "bold"), bg="#F3F4F6").pack(pady=10)
+        tk.Label(self.content, text="Gestão de Disciplinas, Créditos e Recursos", font=("Arial", 16, "bold"), bg="#F3F4F6").pack(pady=10)
 
         f = tk.Frame(self.content, bg="white", padx=20, pady=20)
         f.pack(fill="x", padx=20)
 
-        tk.Label(f, text="Nome da Disciplina:", bg="white").grid(row=0, column=0, sticky="n", pady=5)
-        ent_nome = ttk.Entry(f, width=30)
+        tk.Label(f, text="Disciplina:", bg="white").grid(row=0, column=0, sticky="n", pady=5)
+        ent_nome = ttk.Entry(f, width=25)
         ent_nome.grid(row=0, column=1, padx=5, sticky="n", pady=5)
 
-        tk.Label(f, text="Recursos Exigidos\n(Ctrl p/ vários):", bg="white").grid(row=0, column=2, sticky="n", pady=5)
+        tk.Label(f, text="Créditos\n(aulas/sem):", bg="white").grid(row=0, column=2, sticky="n", pady=5)
+        cb_cred = ttk.Combobox(f, values=["1", "2", "3", "4", "5", "6"], width=6)
+        cb_cred.set("4")
+        cb_cred.grid(row=0, column=3, padx=5, sticky="n", pady=5)
+
+        tk.Label(f, text="Recursos Exigidos\n(Ctrl p/ vários):", bg="white").grid(row=0, column=4, sticky="n", pady=5)
         f_list = tk.Frame(f)
-        f_list.grid(row=0, column=3, padx=5)
+        f_list.grid(row=0, column=5, padx=5)
         scroll = tk.Scrollbar(f_list)
         scroll.pack(side="right", fill="y")
         list_rec = tk.Listbox(f_list, selectmode=tk.MULTIPLE, yscrollcommand=scroll.set, height=4, exportselection=False)
@@ -529,12 +540,16 @@ class AppController:
 
         tv = ttk.Treeview(
             self.content,
-            columns=("ID", "Disciplina", "Recursos Exigidos", "Salas Compatíveis"),
+            columns=("ID", "Disciplina", "Créditos", "Recursos Exigidos", "Salas Compatíveis"),
             show="headings"
         )
-        tv["displaycolumns"] = ("Disciplina", "Recursos Exigidos", "Salas Compatíveis")
+        tv["displaycolumns"] = ("Disciplina", "Créditos", "Recursos Exigidos", "Salas Compatíveis")
         for col in tv["displaycolumns"]:
             tv.heading(col, text=col)
+        tv.column("Disciplina", width=200)
+        tv.column("Créditos", width=95)
+        tv.column("Recursos Exigidos", width=230)
+        tv.column("Salas Compatíveis", width=260)
         tv.pack(fill="both", expand=True, padx=20, pady=10)
 
         def carregar_listbox():
@@ -550,15 +565,24 @@ class AppController:
             for row in self.db.listar_disciplinas_detalhado():
                 tv.insert("", "end", values=row)
             ent_nome.delete(0, tk.END)
+            cb_cred.set("4")
             list_rec.selection_clear(0, tk.END)
             id_em_edicao.set(0)
 
         def salvar():
             n = ent_nome.get().strip()
             if not n:
+                messagebox.showwarning("Aviso", "Informe o nome da disciplina.")
+                return
+            try:
+                cred = int(cb_cred.get())
+                if cred < 1:
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror("Erro", "Os créditos devem ser um número inteiro maior que zero.")
                 return
             ids_rec = [recursos_map[idx] for idx in list_rec.curselection()]
-            self.db.salvar_disciplina(n, ids_rec, id_em_edicao.get())
+            self.db.salvar_disciplina(n, cred, ids_rec, id_em_edicao.get())
             recarregar()
 
         def editar():
@@ -570,6 +594,7 @@ class AppController:
             id_em_edicao.set(id_disc)
             ent_nome.delete(0, tk.END)
             ent_nome.insert(0, v[1])
+            cb_cred.set(v[2].replace(" créditos", ""))
             list_rec.selection_clear(0, tk.END)
             recs_atuais = self.db.listar_recursos_disciplina(id_disc)
             for idx, id_r in recursos_map.items():
@@ -587,7 +612,7 @@ class AppController:
                 recarregar()
 
         fb = tk.Frame(f, bg="white")
-        fb.grid(row=0, column=4, padx=15, sticky="n", pady=5)
+        fb.grid(row=0, column=6, padx=15, sticky="n", pady=5)
         tk.Button(fb, text="Gravar", command=salvar, bg="#10B981", fg="white", relief="flat", width=8).pack(pady=2)
         tk.Button(fb, text="Editar", command=editar, bg="#3B82F6", fg="white", relief="flat", width=8).pack(pady=2)
         tk.Button(fb, text="Apagar", command=excluir, bg="#EF4444", fg="white", relief="flat", width=8).pack(pady=2)
@@ -619,10 +644,10 @@ class AppController:
 
         tv = ttk.Treeview(
             self.content,
-            columns=("ID", "Disciplina", "Vagas", "Professor", "Recursos Exigidos"),
+            columns=("ID", "Disciplina", "Carga Horária", "Vagas", "Professor", "Recursos Exigidos"),
             show="headings"
         )
-        tv["displaycolumns"] = ("Disciplina", "Vagas", "Professor", "Recursos Exigidos")
+        tv["displaycolumns"] = ("Disciplina", "Carga Horária", "Vagas", "Professor", "Recursos Exigidos")
         for col in tv["displaycolumns"]:
             tv.heading(col, text=col)
         tv.pack(fill="both", expand=True, padx=20, pady=10)
@@ -661,8 +686,8 @@ class AppController:
             id_em_edicao.set(int(v[0]))
             cb_disc.set(v[1])
             ent_alu.delete(0, tk.END)
-            ent_alu.insert(0, v[2].replace(" vagas", ""))
-            cb_prof.set(v[3])
+            ent_alu.insert(0, v[3].replace(" vagas", ""))
+            cb_prof.set(v[4])
 
         def excluir():
             sel = tv.focus()
@@ -794,7 +819,7 @@ class AppController:
         cb_aluno.grid(row=0, column=1, padx=5)
 
         tk.Label(f, text="Turma:", bg="white").grid(row=0, column=2)
-        cb_turma = ttk.Combobox(f, width=36, state="readonly")
+        cb_turma = ttk.Combobox(f, width=38, state="readonly")
         cb_turma.grid(row=0, column=3, padx=5)
 
         mapa_aluno, mapa_turma = {}, {}
@@ -815,7 +840,7 @@ class AppController:
             cb_aluno['values'] = list(mapa_aluno.keys())
 
             mapa_turma.clear()
-            mapa_turma.update({f"{t[1]} — Prof. {t[2]}": t[0] for t in self.db.listar_turmas_resumo()})
+            mapa_turma.update({f"{t[1]} ({t[3]} cr.) — Prof. {t[2]}": t[0] for t in self.db.listar_turmas_resumo()})
             cb_turma['values'] = list(mapa_turma.keys())
 
         def recarregar():
@@ -854,7 +879,7 @@ class AppController:
     # ==========================================
     def tela_gerar_rascunho(self):
         self.limpar_content()
-        tk.Label(self.content, text="Motor de Alocação e Ajuste Manual", font=("Arial", 16, "bold"), bg="#F3F4F6").pack(pady=10)
+        tk.Label(self.content, text="Motor de Alocação Inteligente e Ajuste Manual", font=("Arial", 16, "bold"), bg="#F3F4F6").pack(pady=10)
 
         lbl_qualidade = tk.Label(self.content, text="Qualidade: --%", font=("Arial", 12, "bold"), fg="#10B981", bg="#F3F4F6")
         lbl_qualidade.pack(pady=5)
@@ -876,12 +901,21 @@ class AppController:
             for i in tv.get_children():
                 tv.delete(i)
             turmas_map, salas_map, profs_map, horarios_map, prefs = self.db.obter_mapas_rascunho()
-            preferidos = 0
+            profs_com_pref = {p_id for p_id, _ in prefs}
+            atendidos = 0
             for idx, aloc in enumerate(self.motor.grade_rascunho):
+                sem_pref = aloc["id_prof"] not in profs_com_pref
                 eh_pref = (aloc["id_prof"], aloc["id_horario"]) in prefs
+                if sem_pref or eh_pref:
+                    atendidos += 1
+
                 if eh_pref:
-                    preferidos += 1
-                status_pref = "⭐ Horário Preferido" if eh_pref else "Horário Neutro"
+                    status_pref = "⭐ Horário Preferido"
+                elif sem_pref:
+                    status_pref = "✓ Sem Preferência Definida"
+                else:
+                    status_pref = "Fora da Preferência"
+
                 tv.insert("", "end", values=(
                     idx,
                     turmas_map.get(aloc["id_turma"], "Turma"),
@@ -891,7 +925,7 @@ class AppController:
                     status_pref
                 ))
             if self.motor.grade_rascunho:
-                score = round((preferidos / len(self.motor.grade_rascunho)) * 100, 2)
+                score = round((atendidos / len(self.motor.grade_rascunho)) * 100, 2)
                 self.motor.score_qualidade = score
                 lbl_qualidade.config(text=f"Qualidade: {score}% das preferências atendidas")
 
@@ -968,38 +1002,220 @@ class AppController:
     # ==========================================
     def tela_disponibilidade_prof(self, prof_id):
         self.limpar_content()
-        tk.Label(self.content, text="Minhas Preferências e Indisponibilidades", font=("Arial", 16, "bold"), bg="#F3F4F6").pack(pady=10)
+        tk.Label(self.content, text="Disponibilidade e Preferências de Horário", font=("Arial", 16, "bold"),
+                 fg="#1F2937", bg="#F3F4F6").pack(pady=(15, 2))
+        tk.Label(self.content, text="Defina preferências por turno ou clique nos horários da grade abaixo para bloquear/liberar individualmente.",
+                 font=("Arial", 9), fg="#6B7280", bg="#F3F4F6").pack(pady=(0, 10))
 
-        tv = ttk.Treeview(self.content, columns=("ID", "Dia da Semana", "Período", "Status"), show="headings")
-        tv["displaycolumns"] = ("Dia da Semana", "Período", "Status")
-        for col in tv["displaycolumns"]:
-            tv.heading(col, text=col)
-        tv.pack(fill="both", expand=True, padx=20, pady=10)
+        if prof_id is None:
+            tk.Label(self.content, text="Perfil de professor não vinculado a este usuário.",
+                     font=("Arial", 11), fg="#EF4444", bg="#F3F4F6").pack(pady=20)
+            return
 
-        def recarregar():
-            for i in tv.get_children():
-                tv.delete(i)
-            horarios, bloqueados, preferidos = self.db.obter_disponibilidade_prof(prof_id)
-            for h in horarios:
-                if h[0] in bloqueados:
-                    status = "Bloqueado (Indisponível)"
-                elif h[0] in preferidos:
-                    status = "⭐ Preferência"
+        horarios, bloqueados_db, preferidos_db = self.db.obter_disponibilidade_completa_prof(prof_id)
+        bloqueados_set = set(bloqueados_db)
+        preferidos_set = set(preferidos_db) - bloqueados_set
+
+        def turno_de(hora_ini):
+            if hora_ini < "12:00":
+                return "Manhã"
+            if hora_ini < "18:00":
+                return "Tarde"
+            return "Noite"
+
+        ids_por_turno = {"Manhã": [], "Tarde": [], "Noite": []}
+        mapa_horario_id = {}
+        for h_id, dia, h_ini, h_fim in horarios:
+            ids_por_turno[turno_de(h_ini)].append(h_id)
+            mapa_horario_id[(dia, h_ini)] = h_id
+
+        # 1. CARTÕES SUPERIORES POR TURNO
+        cards_frame = tk.Frame(self.content, bg="#F3F4F6")
+        cards_frame.pack(fill="x", padx=20, pady=(0, 8))
+        for col in range(3):
+            cards_frame.columnconfigure(col, weight=1)
+
+        turnos_info = [
+            ("Manhã", "07:30 às 11:50"),
+            ("Tarde", "13:30 às 18:00"),
+            ("Noite", "18:30 às 22:00"),
+        ]
+
+        controles = {}
+        celulas_ui = {}
+
+        def atualizar_grade_visual():
+            for h_id, (box, lbl) in celulas_ui.items():
+                if h_id in bloqueados_set:
+                    bg, fg, txt = "#FEE2E2", "#991B1B", "🚫 Indisponível"
+                elif h_id in preferidos_set:
+                    bg, fg, txt = "#FEF3C7", "#92400E", "⭐ Preferido"
                 else:
-                    status = "Livre (Neutro)"
-                tv.insert("", "end", values=(h[0], h[1], f"{h[2]} às {h[3]}", status))
+                    bg, fg, txt = "#ECFDF5", "#065F46", "✓ Disponível"
+                box.config(bg=bg)
+                lbl.config(bg=bg, fg=fg, text=txt)
 
-        def ciclar_status():
-            sel = tv.focus()
-            if not sel:
+        for idx, (turno, faixa) in enumerate(turnos_info):
+            ids_t = ids_por_turno[turno]
+            tudo_bloq = bool(ids_t) and all(i in bloqueados_set for i in ids_t)
+            algum_pref = bool(ids_t) and any(i in preferidos_set for i in ids_t) and not tudo_bloq
+
+            card = tk.Frame(cards_frame, bg="white", padx=14, pady=10,
+                            highlightbackground="#D1D5DB", highlightthickness=1)
+            card.grid(row=0, column=idx, padx=5, sticky="nsew")
+
+            tk.Label(card, text=f"{turno} ({faixa})", font=("Arial", 10, "bold"),
+                     fg="#111827", bg="white").pack(anchor="w")
+
+            row_chk = tk.Frame(card, bg="white")
+            row_chk.pack(anchor="w", pady=(6, 0))
+
+            var_pref = tk.BooleanVar(value=algum_pref)
+            var_bloq = tk.BooleanVar(value=tudo_bloq)
+
+            def on_pref(t=turno, vp=var_pref, vb=var_bloq):
+                ids_turno = set(ids_por_turno[t])
+                if vp.get():
+                    vb.set(False)
+                    if ids_turno.issubset(bloqueados_set):
+                        bloqueados_set.difference_update(ids_turno)
+                    for h_id in ids_turno:
+                        if h_id not in bloqueados_set:
+                            preferidos_set.add(h_id)
+                else:
+                    preferidos_set.difference_update(ids_turno)
+                atualizar_grade_visual()
+
+            def on_bloq(t=turno, vp=var_pref, vb=var_bloq):
+                ids_turno = set(ids_por_turno[t])
+                if vb.get():
+                    vp.set(False)
+                    preferidos_set.difference_update(ids_turno)
+                    bloqueados_set.update(ids_turno)
+                else:
+                    bloqueados_set.difference_update(ids_turno)
+                atualizar_grade_visual()
+
+            tk.Checkbutton(
+                row_chk, text="⭐ Preferência", variable=var_pref, command=on_pref,
+                font=("Arial", 9, "bold"), fg="#92400E", bg="white", activebackground="white", cursor="hand2"
+            ).pack(side="left", padx=(0, 10))
+
+            tk.Checkbutton(
+                row_chk, text="🚫 Bloquear Turno", variable=var_bloq, command=on_bloq,
+                font=("Arial", 9, "bold"), fg="#991B1B", bg="white", activebackground="white", cursor="hand2"
+            ).pack(side="left")
+
+            controles[turno] = (var_pref, var_bloq)
+
+        # 2. GRADE INTERATIVA POR HORÁRIO INDIVIDUAL
+        wrapper = tk.Frame(self.content, bg="#F3F4F6")
+        wrapper.pack(fill="both", expand=True, padx=20, pady=(0, 8))
+
+        canvas = tk.Canvas(wrapper, bg="#FFFFFF", highlightthickness=1, highlightbackground="#D1D5DB")
+        scrollbar = ttk.Scrollbar(wrapper, orient="vertical", command=canvas.yview)
+        grid_frame = tk.Frame(canvas, bg="#FFFFFF", padx=15, pady=12)
+
+        grid_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=grid_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        def _on_mousewheel(event):
+            if canvas.winfo_exists():
+                canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+        canvas.bind_all("<MouseWheel>", _on_mousewheel)
+
+        dias_db = ["Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira"]
+        dias_label = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta"]
+
+        tk.Label(grid_frame, text="Horário", font=("Arial", 9, "bold"), bg="#FFFFFF", fg="#374151", width=9).grid(row=0, column=0, pady=(0, 4))
+        for col_idx, nome_dia in enumerate(dias_label, start=1):
+            tk.Label(
+                grid_frame, text=nome_dia, font=("Arial", 10, "bold"),
+                bg="#BFDBFE", fg="#1E3A8A", width=18, pady=4
+            ).grid(row=0, column=col_idx, padx=2, pady=(0, 4), sticky="nsew")
+
+        horarios_unicos = sorted({(h[2], h[3]) for h in horarios}, key=lambda x: x[0])
+
+        def alternar_celula(h_id, turno):
+            ids_t = set(ids_por_turno[turno])
+            vp, vb = controles[turno]
+
+            if h_id in bloqueados_set:
+                # Indisponível -> Disponível (Neutro)
+                bloqueados_set.remove(h_id)
+            elif h_id in preferidos_set:
+                # Preferido -> Indisponível
+                preferidos_set.remove(h_id)
+                bloqueados_set.add(h_id)
+            else:
+                # Disponível (Neutro) -> Preferido
+                preferidos_set.add(h_id)
+
+            # Mantém os checkboxes superiores do turno sincronizados
+            tudo_bloq = bool(ids_t) and ids_t.issubset(bloqueados_set)
+            vb.set(tudo_bloq)
+            vp.set(
+                bool(ids_t)
+                and not tudo_bloq
+                and any(i in preferidos_set for i in ids_t)
+                and all((i in preferidos_set or i in bloqueados_set) for i in ids_t)
+            )
+
+            atualizar_grade_visual()
+
+        row_atual = 1
+        for idx, (h_ini, h_fim) in enumerate(horarios_unicos):
+            turno_atual = turno_de(h_ini)
+            prox_turno = turno_de(horarios_unicos[idx + 1][0]) if idx + 1 < len(horarios_unicos) else None
+            ultimo_do_turno = (prox_turno != turno_atual)
+
+            texto_hora = f"{h_ini}\n{h_fim}" if ultimo_do_turno else h_ini
+            tk.Label(
+                grid_frame, text=texto_hora, font=("Consolas", 9, "bold"),
+                bg="#FFFFFF", fg="#374151", justify="right", anchor="e", width=8
+            ).grid(row=row_atual, column=0, padx=(0, 6), pady=1, sticky="ns")
+
+            for col_idx, dia_db in enumerate(dias_db, start=1):
+                h_id = mapa_horario_id.get((dia_db, h_ini))
+                box = tk.Frame(
+                    grid_frame, bg="#ECFDF5", highlightbackground="#9CA3AF",
+                    highlightthickness=1, width=145, height=30, cursor="hand2"
+                )
+                box.grid_propagate(False)
+                box.grid(row=row_atual, column=col_idx, padx=2, pady=1)
+
+                lbl = tk.Label(box, text="", font=("Arial", 8, "bold"), bg="#ECFDF5", cursor="hand2")
+                lbl.place(relx=0.5, rely=0.5, anchor="center")
+
+                if h_id is not None:
+                    celulas_ui[h_id] = (box, lbl)
+                    box.bind("<Button-1>", lambda e, hid=h_id, t=turno_atual: alternar_celula(hid, t))
+                    lbl.bind("<Button-1>", lambda e, hid=h_id, t=turno_atual: alternar_celula(hid, t))
+
+            row_atual += 1
+            if ultimo_do_turno and prox_turno is not None:
+                tk.Frame(grid_frame, bg="#FFFFFF", height=10).grid(row=row_atual, column=0, columnspan=6)
+                row_atual += 1
+
+        atualizar_grade_visual()
+
+        # 3. BOTÃO SALVAR
+        def salvar_tudo():
+            if len(bloqueados_set) >= len(horarios) and len(horarios) > 0:
+                messagebox.showwarning("Aviso", "Você bloqueou todos os horários da semana. Libere ao menos um horário.")
                 return
-            v = tv.item(sel, "values")
-            self.db.ciclar_status_horario_prof(prof_id, int(v[0]), v[3])
-            recarregar()
+            self.db.salvar_disponibilidade_completa_prof(prof_id, preferidos_set, bloqueados_set)
+            messagebox.showinfo("Salvo", "Preferências e indisponibilidades salvas com sucesso!")
 
-        tk.Button(self.content, text="Alterar Status (Livre ➔ Bloqueado ➔ Preferência)",
-                  command=ciclar_status, bg="#3B82F6", fg="white", relief="flat", pady=10, padx=20).pack(pady=10)
-        recarregar()
+        tk.Button(
+            self.content, text="Salvar Disponibilidade e Preferências", command=salvar_tudo,
+            bg="#10B981", fg="white", font=("Arial", 10, "bold"), relief="flat", padx=25, pady=8, cursor="hand2"
+        ).pack(pady=(4, 12))
 
     def tela_consultar_oficial(self, filtro_prof=None, filtro_aluno=None):
         self.limpar_content()
@@ -1018,6 +1234,124 @@ class AppController:
 
         for row in self.db.consultar_grade_oficial(filtro_prof=filtro_prof, filtro_aluno=filtro_aluno):
             tv.insert("", "end", values=row)
+
+    def tela_grade_aluno(self, aluno_id):
+        self.limpar_content()
+        tk.Label(self.content, text="Minha Grade Horária Semanal", font=("Arial", 16, "bold"),
+                 fg="#1F2937", bg="#F3F4F6").pack(pady=(15, 5))
+        tk.Label(self.content, text="Disciplinas matriculadas organizadas por dia e turno",
+                 font=("Arial", 9), fg="#6B7280", bg="#F3F4F6").pack(pady=(0, 10))
+
+        # Container com barra de rolagem para comportar Manhã, Tarde e Noite
+        wrapper = tk.Frame(self.content, bg="#F3F4F6")
+        wrapper.pack(fill="both", expand=True, padx=20, pady=(0, 15))
+
+        canvas = tk.Canvas(wrapper, bg="#FFFFFF", highlightthickness=1, highlightbackground="#D1D5DB")
+        scrollbar = ttk.Scrollbar(wrapper, orient="vertical", command=canvas.yview)
+        grid_frame = tk.Frame(canvas, bg="#FFFFFF", padx=15, pady=15)
+
+        grid_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=grid_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        def _on_mousewheel(event):
+            if canvas.winfo_exists():
+                canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+        canvas.bind_all("<MouseWheel>", _on_mousewheel)
+
+        dias_db = ["Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira"]
+        dias_label = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta"]
+
+        # Cabeçalho azul igual ao modelo
+        tk.Label(grid_frame, text="", width=9, bg="#FFFFFF").grid(row=0, column=0, padx=2, pady=2)
+        for col_idx, nome_dia in enumerate(dias_label, start=1):
+            tk.Label(
+                grid_frame,
+                text=nome_dia,
+                font=("Arial", 10, "bold"),
+                bg="#BFDBFE",
+                fg="#1E3A8A",
+                width=18,
+                pady=5
+            ).grid(row=0, column=col_idx, padx=2, pady=(0, 4), sticky="nsew")
+
+        # Obtém os períodos únicos ordenados do banco
+        horarios_unicos = sorted({(h[2], h[3]) for h in self.db.listar_horarios()}, key=lambda x: x[0])
+
+        # Mapeia aulas matriculadas do aluno por (dia_semana, hora_inicio)
+        aulas = self.db.consultar_grade_matriz_aluno(aluno_id)
+        mapa_aulas = {}
+        for dia, h_ini, h_fim, disc_nome, sala_num, prof_nome in aulas:
+            mapa_aulas[(dia, h_ini)] = (disc_nome, sala_num, prof_nome)
+
+        def turno_de(hora_ini):
+            if hora_ini < "12:00":
+                return "Manhã"
+            if hora_ini < "18:00":
+                return "Tarde"
+            return "Noite"
+
+        row_atual = 1
+        for idx, (h_ini, h_fim) in enumerate(horarios_unicos):
+            turno_atual = turno_de(h_ini)
+            prox_turno = turno_de(horarios_unicos[idx + 1][0]) if idx + 1 < len(horarios_unicos) else None
+            ultimo_do_turno = (prox_turno != turno_atual)
+
+            # Rótulo de horário na esquerda (exibe início e fim no fechamento do turno)
+            texto_hora = f"{h_ini}\n{h_fim}" if ultimo_do_turno else h_ini
+            tk.Label(
+                grid_frame,
+                text=texto_hora,
+                font=("Consolas", 9, "bold"),
+                bg="#FFFFFF",
+                fg="#374151",
+                justify="right",
+                anchor="e",
+                width=8
+            ).grid(row=row_atual, column=0, padx=(0, 6), pady=1, sticky="ns")
+
+            # Células dos dias da semana
+            for col_idx, dia_db in enumerate(dias_db, start=1):
+                dados = mapa_aulas.get((dia_db, h_ini))
+                if dados:
+                    disc_nome, sala_num, prof_nome = dados
+                    texto_celula = f"{disc_nome}\nSala {sala_num}"
+                    bg_celula = "#EFF6FF"
+                else:
+                    texto_celula = ""
+                    bg_celula = "#FFFFFF"
+
+                celula = tk.Frame(
+                    grid_frame,
+                    bg=bg_celula,
+                    highlightbackground="#4B5563",
+                    highlightthickness=1,
+                    width=145,
+                    height=38
+                )
+                celula.grid_propagate(False)
+                celula.grid(row=row_atual, column=col_idx, padx=2, pady=1)
+
+                tk.Label(
+                    celula,
+                    text=texto_celula,
+                    font=("Arial", 8, "bold"),
+                    bg=bg_celula,
+                    fg="#111827",
+                    justify="center",
+                    wraplength=135
+                ).place(relx=0.5, rely=0.5, anchor="center")
+
+            row_atual += 1
+
+            # Espaçamento visual entre Manhã, Tarde e Noite
+            if ultimo_do_turno and prox_turno is not None:
+                tk.Frame(grid_frame, bg="#FFFFFF", height=12).grid(row=row_atual, column=0, columnspan=6)
+                row_atual += 1
 
 
 if __name__ == "__main__":

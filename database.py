@@ -4,6 +4,7 @@ class BancoDeDados:
     def __init__(self, db_name="alocacao_final.db"):
         self.db_name = db_name
         self.criar_tabelas()
+        self.migrar_tabelas()
         self.inserir_dados_iniciais()
 
     def conectar(self):
@@ -29,7 +30,8 @@ class BancoDeDados:
             )''')
             c.execute('''CREATE TABLE IF NOT EXISTS disciplinas (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                nome TEXT NOT NULL
+                nome TEXT NOT NULL,
+                creditos INTEGER NOT NULL DEFAULT 4
             )''')
             c.execute('''CREATE TABLE IF NOT EXISTS professores (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -90,6 +92,29 @@ class BancoDeDados:
             )''')
             conn.commit()
 
+    def migrar_tabelas(self):
+        """Adiciona colunas novas em bancos já existentes sem apagar os dados."""
+        with self.conectar() as conn:
+            c = conn.cursor()
+
+            cols_disc = [row[1] for row in c.execute("PRAGMA table_info(disciplinas)")]
+            if "creditos" not in cols_disc:
+                c.execute("ALTER TABLE disciplinas ADD COLUMN creditos INTEGER NOT NULL DEFAULT 4")
+
+            cols_prof = [row[1] for row in c.execute("PRAGMA table_info(professores)")]
+            if "id_usuario" not in cols_prof:
+                c.execute("ALTER TABLE professores ADD COLUMN id_usuario INTEGER")
+            if "sobrenome" not in cols_prof:
+                c.execute("ALTER TABLE professores ADD COLUMN sobrenome TEXT NOT NULL DEFAULT ''")
+
+            cols_aluno = [row[1] for row in c.execute("PRAGMA table_info(alunos)")]
+            if "id_usuario" not in cols_aluno:
+                c.execute("ALTER TABLE alunos ADD COLUMN id_usuario INTEGER")
+            if "sobrenome" not in cols_aluno:
+                c.execute("ALTER TABLE alunos ADD COLUMN sobrenome TEXT NOT NULL DEFAULT ''")
+
+            conn.commit()
+
     def inserir_dados_iniciais(self):
         with self.conectar() as conn:
             c = conn.cursor()
@@ -147,6 +172,17 @@ class BancoDeDados:
         with self.conectar() as conn:
             row = conn.execute("SELECT id FROM alunos WHERE id_usuario=?", (id_usuario,)).fetchone()
             return row[0] if row else None
+
+    def obter_nome_usuario(self, id_usuario):
+        with self.conectar() as conn:
+            row = conn.execute("SELECT nome, sobrenome FROM alunos WHERE id_usuario=?", (id_usuario,)).fetchone()
+            if row:
+                return f"{row[0]} {row[1]}".strip()
+            row = conn.execute("SELECT nome, sobrenome FROM professores WHERE id_usuario=?", (id_usuario,)).fetchone()
+            if row:
+                return f"{row[0]} {row[1]}".strip()
+            row = conn.execute("SELECT login FROM usuarios WHERE id=?", (id_usuario,)).fetchone()
+            return row[0] if row else "Usuário"
 
     # --- HORÁRIOS ---
     def listar_horarios(self):
@@ -210,21 +246,21 @@ class BancoDeDados:
             conn.execute("DELETE FROM disciplina_recursos WHERE id_recurso=?", (id_recurso,))
             conn.execute("DELETE FROM recursos WHERE id=?", (id_recurso,))
 
-    # --- DISCIPLINAS ---
+    # --- DISCIPLINAS (COM CRÉDITOS) ---
     def listar_disciplinas(self):
         with self.conectar() as conn:
-            return conn.execute("SELECT id, nome FROM disciplinas").fetchall()
+            return conn.execute("SELECT id, nome, creditos FROM disciplinas").fetchall()
 
     def listar_disciplinas_detalhado(self):
         with self.conectar() as conn:
-            discs = conn.execute("SELECT id, nome FROM disciplinas").fetchall()
+            discs = conn.execute("SELECT id, nome, creditos FROM disciplinas").fetchall()
             salas = conn.execute("SELECT id, numero FROM salas").fetchall()
             rec_por_sala = {
                 s_id: {r[0] for r in conn.execute("SELECT id_recurso FROM sala_recursos WHERE id_sala=?", (s_id,))}
                 for s_id, _ in salas
             }
             resultado = []
-            for d_id, d_nome in discs:
+            for d_id, d_nome, d_cred in discs:
                 reqs = conn.execute("""
                     SELECT r.id, r.nome FROM recursos r
                     JOIN disciplina_recursos dr ON r.id = dr.id_recurso
@@ -237,6 +273,7 @@ class BancoDeDados:
                 resultado.append((
                     d_id,
                     d_nome,
+                    f"{d_cred} créditos",
                     ", ".join(req_nomes) if req_nomes else "Nenhum (Sala Comum)",
                     ", ".join(salas_comp) if salas_comp else "Nenhuma sala compatível"
                 ))
@@ -246,14 +283,14 @@ class BancoDeDados:
         with self.conectar() as conn:
             return {r[0] for r in conn.execute("SELECT id_recurso FROM disciplina_recursos WHERE id_disciplina=?", (id_disc,))}
 
-    def salvar_disciplina(self, nome, ids_recursos, id_disc=0):
+    def salvar_disciplina(self, nome, creditos, ids_recursos, id_disc=0):
         with self.conectar() as conn:
             c = conn.cursor()
             if id_disc == 0:
-                c.execute("INSERT INTO disciplinas (nome) VALUES (?)", (nome,))
+                c.execute("INSERT INTO disciplinas (nome, creditos) VALUES (?, ?)", (nome, creditos))
                 id_disc = c.lastrowid
             else:
-                c.execute("UPDATE disciplinas SET nome=? WHERE id=?", (nome, id_disc))
+                c.execute("UPDATE disciplinas SET nome=?, creditos=? WHERE id=?", (nome, creditos, id_disc))
                 c.execute("DELETE FROM disciplina_recursos WHERE id_disciplina=?", (id_disc,))
             for id_rec in ids_recursos:
                 c.execute("INSERT INTO disciplina_recursos (id_disciplina, id_recurso) VALUES (?, ?)", (id_disc, id_rec))
@@ -323,7 +360,7 @@ class BancoDeDados:
             conn.execute("DELETE FROM salas WHERE id=?", (id_sala,))
             return True, "Sala excluída."
 
-    # --- PROFESSORES (CADASTRADOS APENAS PELO COORDENADOR) ---
+    # --- PROFESSORES ---
     def listar_professores(self):
         with self.conectar() as conn:
             return conn.execute("""
@@ -341,8 +378,8 @@ class BancoDeDados:
             """).fetchall()
             resultado = []
             for p_id, nome, sobrenome, login in profs:
-                discs = [d[0] for d in conn.execute("""
-                    SELECT d.nome FROM turmas t
+                discs = [f"{d[0]} ({d[1]} cr.)" for d in conn.execute("""
+                    SELECT d.nome, d.creditos FROM turmas t
                     JOIN disciplinas d ON t.id_disciplina = d.id
                     WHERE t.id_prof = ?
                 """, (p_id,))]
@@ -394,13 +431,13 @@ class BancoDeDados:
     def listar_turmas_detalhado(self):
         with self.conectar() as conn:
             turmas = conn.execute("""
-                SELECT t.id, d.id, d.nome, t.alunos, p.nome || ' ' || p.sobrenome
+                SELECT t.id, d.id, d.nome, d.creditos, t.alunos, p.nome || ' ' || p.sobrenome
                 FROM turmas t 
                 JOIN disciplinas d ON t.id_disciplina = d.id 
                 JOIN professores p ON t.id_prof = p.id
             """).fetchall()
             resultado = []
-            for t_id, d_id, d_nome, alunos, prof_nome in turmas:
+            for t_id, d_id, d_nome, d_cred, alunos, prof_nome in turmas:
                 reqs = [r[0] for r in conn.execute("""
                     SELECT r.nome FROM recursos r
                     JOIN disciplina_recursos dr ON r.id = dr.id_recurso
@@ -409,6 +446,7 @@ class BancoDeDados:
                 resultado.append((
                     t_id,
                     d_nome,
+                    f"{d_cred} créditos ({d_cred} aulas/sem)",
                     f"{alunos} vagas",
                     prof_nome,
                     ", ".join(reqs) if reqs else "Nenhum"
@@ -418,7 +456,7 @@ class BancoDeDados:
     def listar_turmas_resumo(self):
         with self.conectar() as conn:
             return conn.execute("""
-                SELECT t.id, d.nome, p.nome || ' ' || p.sobrenome
+                SELECT t.id, d.nome, p.nome || ' ' || p.sobrenome, d.creditos
                 FROM turmas t 
                 JOIN disciplinas d ON t.id_disciplina = d.id
                 JOIN professores p ON t.id_prof = p.id
@@ -457,18 +495,21 @@ class BancoDeDados:
             """).fetchall()
             resultado = []
             for a_id, mat, nome, sobrenome, login in alunos:
-                discs = [d[0] for d in conn.execute("""
-                    SELECT d.nome FROM matriculas m
+                rows = conn.execute("""
+                    SELECT d.nome, d.creditos FROM matriculas m
                     JOIN turmas t ON m.id_turma = t.id
                     JOIN disciplinas d ON t.id_disciplina = d.id
                     WHERE m.id_aluno = ?
-                """, (a_id,))]
+                """, (a_id,)).fetchall()
+                total_cred = sum(r[1] for r in rows)
+                discs = [f"{r[0]} ({r[1]} cr.)" for r in rows]
+                resumo = f"[{total_cred} cr. totais] " + ", ".join(discs) if discs else "Nenhuma matrícula"
                 resultado.append((
                     a_id,
                     mat,
                     f"{nome} {sobrenome}",
                     login,
-                    ", ".join(discs) if discs else "Nenhuma matrícula"
+                    resumo
                 ))
             return resultado
 
@@ -510,7 +551,7 @@ class BancoDeDados:
         with self.conectar() as conn:
             return conn.execute("""
                 SELECT m.id_aluno, m.id_turma, a.matricula, a.nome || ' ' || a.sobrenome,
-                       d.nome, p.nome || ' ' || p.sobrenome
+                       d.nome || ' (' || d.creditos || ' cr.)', p.nome || ' ' || p.sobrenome
                 FROM matriculas m 
                 JOIN alunos a ON m.id_aluno = a.id
                 JOIN turmas t ON m.id_turma = t.id
@@ -531,28 +572,35 @@ class BancoDeDados:
             conn.execute("DELETE FROM matriculas WHERE id_aluno=? AND id_turma=?", (id_aluno, id_turma))
 
     # --- DISPONIBILIDADE DO PROFESSOR ---
-    def obter_disponibilidade_prof(self, prof_id):
+    def obter_disponibilidade_completa_prof(self, prof_id):
         with self.conectar() as conn:
             horarios = conn.execute("SELECT id, dia_semana, hora_inicio, hora_fim FROM horarios").fetchall()
             bloqueados = {r[0] for r in conn.execute("SELECT id_horario FROM prof_indisponibilidade WHERE id_prof=?", (prof_id,))}
             preferidos = {r[0] for r in conn.execute("SELECT id_horario FROM prof_preferencias WHERE id_prof=?", (prof_id,))}
             return horarios, bloqueados, preferidos
 
-    def ciclar_status_horario_prof(self, prof_id, id_horario, status_atual):
+    def salvar_disponibilidade_completa_prof(self, prof_id, ids_preferidos, ids_bloqueados):
         with self.conectar() as conn:
-            conn.execute("DELETE FROM prof_indisponibilidade WHERE id_prof=? AND id_horario=?", (prof_id, id_horario))
-            conn.execute("DELETE FROM prof_preferencias WHERE id_prof=? AND id_horario=?", (prof_id, id_horario))
-            if "Livre" in status_atual:
-                conn.execute("INSERT INTO prof_indisponibilidade (id_prof, id_horario) VALUES (?, ?)", (prof_id, id_horario))
-            elif "Bloqueado" in status_atual:
-                conn.execute("INSERT INTO prof_preferencias (id_prof, id_horario) VALUES (?, ?)", (prof_id, id_horario))
+            conn.execute("DELETE FROM prof_indisponibilidade WHERE id_prof=?", (prof_id,))
+            conn.execute("DELETE FROM prof_preferencias WHERE id_prof=?", (prof_id,))
 
-    # --- MAPAS AUXILIARES PARA RASCUNHO SEM EXIBIR ID ---
+            for h_id in ids_bloqueados:
+                conn.execute("INSERT INTO prof_indisponibilidade (id_prof, id_horario) VALUES (?, ?)", (prof_id, h_id))
+
+            for h_id in ids_preferidos:
+                if h_id not in ids_bloqueados:
+                    conn.execute("INSERT INTO prof_preferencias (id_prof, id_horario) VALUES (?, ?)", (prof_id, h_id))
+            conn.commit()
+
+    # --- MAPAS AUXILIARES PARA RASCUNHO ---
     def obter_mapas_rascunho(self):
         with self.conectar() as conn:
             turmas = {
-                row[0]: row[1]
-                for row in conn.execute("SELECT t.id, d.nome FROM turmas t JOIN disciplinas d ON t.id_disciplina = d.id")
+                row[0]: f"{row[1]} ({row[2]} cr.)"
+                for row in conn.execute("""
+                    SELECT t.id, d.nome, d.creditos FROM turmas t
+                    JOIN disciplinas d ON t.id_disciplina = d.id
+                """)
             }
             salas = {
                 row[0]: f"{row[1]} (Cap: {row[2]})"
@@ -569,10 +617,11 @@ class BancoDeDados:
             prefs = set(conn.execute("SELECT id_prof, id_horario FROM prof_preferencias").fetchall())
             return turmas, salas, profs, horarios, prefs
 
-    # --- GRADE OFICIAL ---
+    # --- GRADE OFICIAL (ORDENADA POR DIA E HORÁRIO) ---
     def consultar_grade_oficial(self, filtro_prof=None, filtro_aluno=None):
         query = """
-            SELECT h.dia_semana, h.hora_inicio || ' às ' || h.hora_fim, d.nome, s.numero, p.nome || ' ' || p.sobrenome
+            SELECT h.dia_semana, h.hora_inicio || ' às ' || h.hora_fim,
+                   d.nome || ' (' || d.creditos || ' cr.)', s.numero, p.nome || ' ' || p.sobrenome
             FROM grade g
             JOIN turmas t ON g.id_turma = t.id
             JOIN disciplinas d ON t.id_disciplina = d.id
@@ -587,5 +636,30 @@ class BancoDeDados:
         elif filtro_aluno:
             query += " JOIN matriculas m ON m.id_turma = t.id WHERE m.id_aluno = ?"
             params = (filtro_aluno,)
+
+        query += """
+            ORDER BY CASE h.dia_semana
+                WHEN 'Segunda-feira' THEN 1
+                WHEN 'Terça-feira' THEN 2
+                WHEN 'Quarta-feira' THEN 3
+                WHEN 'Quinta-feira' THEN 4
+                WHEN 'Sexta-feira' THEN 5
+                ELSE 6
+            END, h.hora_inicio
+        """
         with self.conectar() as conn:
             return conn.execute(query, params).fetchall()
+        
+    def consultar_grade_matriz_aluno(self, id_aluno):
+        with self.conectar() as conn:
+            return conn.execute("""
+                SELECT h.dia_semana, h.hora_inicio, h.hora_fim, d.nome, s.numero, p.nome || ' ' || p.sobrenome
+                FROM grade g
+                JOIN matriculas m ON m.id_turma = g.id_turma
+                JOIN turmas t ON g.id_turma = t.id
+                JOIN disciplinas d ON t.id_disciplina = d.id
+                JOIN salas s ON g.id_sala = s.id
+                JOIN professores p ON g.id_prof = p.id
+                JOIN horarios h ON g.id_horario = h.id
+                WHERE m.id_aluno = ?
+            """, (id_aluno,)).fetchall()
