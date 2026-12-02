@@ -1,5 +1,8 @@
 import sqlite3
 
+from motor import carregar_contexto, problemas_alocacao
+from tempo import minutos, formatar
+
 class BancoDeDados:
     def __init__(self, db_name="alocacao_final.db"):
         self.db_name = db_name
@@ -190,11 +193,23 @@ class BancoDeDados:
             return conn.execute("SELECT id, dia_semana, hora_inicio, hora_fim FROM horarios").fetchall()
 
     def salvar_horario(self, dia, inicio, fim, id_horario=0):
+        ini, termino = minutos(inicio), minutos(fim)
+        if ini is None or termino is None:
+            return False, "Informe os horários no formato HH:MM (ex.: 07:30)."
+        if termino <= ini:
+            return False, "O fim deve ser posterior ao início."
+        inicio, fim = formatar(ini), formatar(termino)
         with self.conectar() as conn:
+            for o_ini, o_fim in conn.execute(
+                    "SELECT hora_inicio, hora_fim FROM horarios WHERE dia_semana=? AND id<>?", (dia, id_horario)):
+                a, b = minutos(o_ini), minutos(o_fim)
+                if a is not None and b is not None and ini < b and a < termino:
+                    return False, f"Sobrepõe o horário {o_ini} às {o_fim} de {dia}."
             if id_horario == 0:
                 conn.execute("INSERT INTO horarios (dia_semana, hora_inicio, hora_fim) VALUES (?, ?, ?)", (dia, inicio, fim))
             else:
                 conn.execute("UPDATE horarios SET dia_semana=?, hora_inicio=?, hora_fim=? WHERE id=?", (dia, inicio, fim, id_horario))
+        return True, "Horário salvo."
 
     def excluir_horario(self, id_horario):
         with self.conectar() as conn:
@@ -284,6 +299,8 @@ class BancoDeDados:
             return {r[0] for r in conn.execute("SELECT id_recurso FROM disciplina_recursos WHERE id_disciplina=?", (id_disc,))}
 
     def salvar_disciplina(self, nome, creditos, ids_recursos, id_disc=0):
+        if creditos < 1:
+            return False, "Os créditos devem ser maiores que zero."
         with self.conectar() as conn:
             c = conn.cursor()
             if id_disc == 0:
@@ -294,6 +311,7 @@ class BancoDeDados:
                 c.execute("DELETE FROM disciplina_recursos WHERE id_disciplina=?", (id_disc,))
             for id_rec in ids_recursos:
                 c.execute("INSERT INTO disciplina_recursos (id_disciplina, id_recurso) VALUES (?, ?)", (id_disc, id_rec))
+        return True, "Disciplina salva."
 
     def excluir_disciplina(self, id_disc):
         with self.conectar() as conn:
@@ -341,6 +359,8 @@ class BancoDeDados:
             return {r[0] for r in conn.execute("SELECT id_recurso FROM sala_recursos WHERE id_sala=?", (id_sala,))}
 
     def salvar_sala(self, numero, capacidade, ids_recursos, id_sala=0):
+        if capacidade < 1:
+            return False, "A capacidade deve ser maior que zero."
         with self.conectar() as conn:
             c = conn.cursor()
             if id_sala == 0:
@@ -351,6 +371,7 @@ class BancoDeDados:
                 c.execute("DELETE FROM sala_recursos WHERE id_sala=?", (id_sala,))
             for id_rec in ids_recursos:
                 c.execute("INSERT INTO sala_recursos (id_sala, id_recurso) VALUES (?, ?)", (id_sala, id_rec))
+        return True, "Sala salva."
 
     def excluir_sala(self, id_sala):
         with self.conectar() as conn:
@@ -463,11 +484,54 @@ class BancoDeDados:
             """).fetchall()
 
     def salvar_turma(self, id_disc, alunos, id_prof, id_turma=0):
+        if alunos < 1:
+            return False, "A quantidade de alunos deve ser maior que zero."
         with self.conectar() as conn:
             if id_turma == 0:
                 conn.execute("INSERT INTO turmas (id_disciplina, alunos, id_prof) VALUES (?, ?, ?)", (id_disc, alunos, id_prof))
-            else:
-                conn.execute("UPDATE turmas SET id_disciplina=?, alunos=?, id_prof=? WHERE id=?", (id_disc, alunos, id_prof, id_turma))
+                return True, "Turma salva."
+
+            matriculados = conn.execute("""
+                SELECT COUNT(*) FROM matriculas m JOIN alunos a ON a.id = m.id_aluno WHERE m.id_turma=?
+            """, (id_turma,)).fetchone()[0]
+            anterior = conn.execute("SELECT alunos FROM turmas WHERE id=?", (id_turma,)).fetchone()
+            if anterior and alunos < anterior[0] and alunos < matriculados:
+                return False, f"A turma já tem {matriculados} aluno(s) matriculado(s)."
+
+            antes = self._problemas_turma_na_grade(conn, id_turma)
+            conn.execute("UPDATE turmas SET id_disciplina=?, alunos=?, id_prof=? WHERE id=?", (id_disc, alunos, id_prof, id_turma))
+            conn.execute("UPDATE grade SET id_prof=? WHERE id_turma=?", (id_prof, id_turma))
+            depois = self._problemas_turma_na_grade(conn, id_turma)
+
+            # Recusa apenas problemas que a alteração criaria na grade oficial
+            novos = [msg for chave, msg in depois.items() if chave not in antes]
+            if novos:
+                conn.rollback()
+                return False, "A alteração conflita com a grade oficial:\n" + "\n".join(list(dict.fromkeys(novos))[:8])
+            return True, "Turma salva."
+
+    def _problemas_turma_na_grade(self, conn, id_turma):
+        ctx = carregar_contexto(conn)
+        grade = [
+            {"id_turma": r[0], "id_sala": r[1], "id_prof": r[2], "id_horario": r[3]}
+            for r in conn.execute("SELECT id_turma, id_sala, id_prof, id_horario FROM grade ORDER BY id")
+        ]
+        problemas = {}
+        aulas = 0
+        for i, aloc in enumerate(grade):
+            if aloc["id_turma"] != id_turma:
+                continue
+            aulas += 1
+            problemas.update(problemas_alocacao(ctx, aloc, grade[:i] + grade[i + 1:]))
+        turma = ctx["turmas"].get(id_turma)
+        if aulas and turma and aulas != turma["creditos"]:
+            problemas[("carga", turma["creditos"])] = (
+                f"A disciplina exige {turma['creditos']} aula(s), mas a grade tem {aulas}.")
+        return problemas
+
+    def obter_vinculos_turma(self, id_turma):
+        with self.conectar() as conn:
+            return conn.execute("SELECT id_disciplina, id_prof FROM turmas WHERE id=?", (id_turma,)).fetchone()
 
     def excluir_turma(self, id_turma):
         with self.conectar() as conn:
@@ -562,6 +626,27 @@ class BancoDeDados:
     def matricular_aluno(self, id_aluno, id_turma):
         try:
             with self.conectar() as conn:
+                if conn.execute("SELECT 1 FROM matriculas WHERE id_aluno=? AND id_turma=?", (id_aluno, id_turma)).fetchone():
+                    return False, "O aluno já está matriculado nesta turma."
+                vagas = conn.execute("SELECT alunos FROM turmas WHERE id=?", (id_turma,)).fetchone()
+                if not vagas:
+                    return False, "Turma não encontrada."
+                ocupadas = conn.execute("""
+                    SELECT COUNT(*) FROM matriculas m JOIN alunos a ON a.id = m.id_aluno WHERE m.id_turma=?
+                """, (id_turma,)).fetchone()[0]
+                if ocupadas >= vagas[0]:
+                    return False, "Não há vagas nesta turma."
+                choque = conn.execute("""
+                    SELECT h.dia_semana, h.hora_inicio, d.nome FROM grade nova
+                    JOIN grade atual ON atual.id_horario = nova.id_horario
+                    JOIN matriculas m ON m.id_turma = atual.id_turma AND m.id_aluno = ?
+                    JOIN turmas t ON t.id = atual.id_turma
+                    JOIN disciplinas d ON d.id = t.id_disciplina
+                    JOIN horarios h ON h.id = atual.id_horario
+                    WHERE nova.id_turma = ?
+                """, (id_aluno, id_turma)).fetchone()
+                if choque:
+                    return False, f"Choque de horário com '{choque[2]}' ({choque[0]}, {choque[1]})."
                 conn.execute("INSERT INTO matriculas (id_aluno, id_turma) VALUES (?, ?)", (id_aluno, id_turma))
             return True, "Matriculado."
         except sqlite3.IntegrityError:
@@ -581,6 +666,18 @@ class BancoDeDados:
 
     def salvar_disponibilidade_completa_prof(self, prof_id, ids_preferidos, ids_bloqueados):
         with self.conectar() as conn:
+            ja_bloqueados = {r[0] for r in conn.execute(
+                "SELECT id_horario FROM prof_indisponibilidade WHERE id_prof=?", (prof_id,))}
+            com_aula = conn.execute("""
+                SELECT h.id, h.dia_semana, h.hora_inicio FROM grade g
+                JOIN horarios h ON h.id = g.id_horario WHERE g.id_prof=?
+            """, (prof_id,)).fetchall()
+            recusados = [f"{dia} {ini}" for h_id, dia, ini in com_aula
+                         if h_id in ids_bloqueados and h_id not in ja_bloqueados]
+            if recusados:
+                return False, ("Você tem aula na grade oficial nestes horários:\n" + "\n".join(recusados) +
+                               "\n\nPeça à coordenação para ajustar a grade antes de bloqueá-los.")
+
             conn.execute("DELETE FROM prof_indisponibilidade WHERE id_prof=?", (prof_id,))
             conn.execute("DELETE FROM prof_preferencias WHERE id_prof=?", (prof_id,))
 
@@ -591,6 +688,7 @@ class BancoDeDados:
                 if h_id not in ids_bloqueados:
                     conn.execute("INSERT INTO prof_preferencias (id_prof, id_horario) VALUES (?, ?)", (prof_id, h_id))
             conn.commit()
+        return True, "Preferências e indisponibilidades salvas com sucesso!"
 
     # --- MAPAS AUXILIARES PARA RASCUNHO ---
     def obter_mapas_rascunho(self):

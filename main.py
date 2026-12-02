@@ -4,6 +4,18 @@ from database import BancoDeDados
 from motor import MotorAlocacao
 
 
+def rotulos_unicos(pares):
+    """Monta {rótulo: id} numerando rótulos repetidos para nenhum item sumir da lista."""
+    mapa = {}
+    for item_id, texto in sorted(pares):
+        rotulo, n = texto, 2
+        while rotulo in mapa:
+            rotulo = f"{texto} ({n})"
+            n += 1
+        mapa[rotulo] = item_id
+    return mapa
+
+
 class AppController:
     def __init__(self, root):
         self.root = root
@@ -31,6 +43,7 @@ class AppController:
     # LOGIN E REGISTRO (EXCLUSIVO ALUNOS)
     # ==========================================
     def abrir_login(self):
+        self.motor.limpar_rascunho()
         frame = tk.Frame(self.root, bg="#F3F4F6")
         caixa = tk.Frame(frame, bg="white", padx=40, pady=35, relief="groove", bd=2)
         caixa.place(relx=0.5, rely=0.5, anchor="center")
@@ -221,8 +234,11 @@ class AppController:
         def salvar():
             d, i, fim = cb_dia.get(), ent_ini.get().strip(), ent_fim.get().strip()
             if d and i and fim:
-                self.db.salvar_horario(d, i, fim, id_em_edicao.get())
-                recarregar()
+                ok, msg = self.db.salvar_horario(d, i, fim, id_em_edicao.get())
+                if ok:
+                    recarregar()
+                else:
+                    messagebox.showerror("Erro", msg)
 
         def editar():
             sel = tv.focus()
@@ -374,8 +390,11 @@ class AppController:
                     messagebox.showwarning("Aviso", "Informe o número ou nome da sala.")
                     return
                 ids_rec = [recursos_map[idx] for idx in list_rec.curselection()]
-                self.db.salvar_sala(n, cap, ids_rec, id_em_edicao.get())
-                recarregar()
+                ok, msg = self.db.salvar_sala(n, cap, ids_rec, id_em_edicao.get())
+                if ok:
+                    recarregar()
+                else:
+                    messagebox.showerror("Erro", msg)
             except ValueError:
                 messagebox.showerror("Erro", "A capacidade deve ser numérica.")
 
@@ -654,11 +673,11 @@ class AppController:
 
         def carregar_combos():
             mapa_disc.clear()
-            mapa_disc.update({d[1]: d[0] for d in self.db.listar_disciplinas()})
+            mapa_disc.update(rotulos_unicos((d[0], d[1]) for d in self.db.listar_disciplinas()))
             cb_disc['values'] = list(mapa_disc.keys())
 
             mapa_prof.clear()
-            mapa_prof.update({f"{p[1]} {p[2]}": p[0] for p in self.db.listar_professores()})
+            mapa_prof.update(rotulos_unicos((p[0], f"{p[1]} {p[2]}") for p in self.db.listar_professores()))
             cb_prof['values'] = list(mapa_prof.keys())
 
         def recarregar():
@@ -673,8 +692,11 @@ class AppController:
 
         def salvar():
             try:
-                self.db.salvar_turma(mapa_disc[cb_disc.get()], int(ent_alu.get()), mapa_prof[cb_prof.get()], id_em_edicao.get())
-                recarregar()
+                ok, msg = self.db.salvar_turma(mapa_disc[cb_disc.get()], int(ent_alu.get()), mapa_prof[cb_prof.get()], id_em_edicao.get())
+                if ok:
+                    recarregar()
+                else:
+                    messagebox.showerror("Erro", msg)
             except (ValueError, KeyError):
                 messagebox.showerror("Erro", "Preencha todos os campos corretamente.")
 
@@ -684,10 +706,11 @@ class AppController:
                 return
             v = tv.item(sel, "values")
             id_em_edicao.set(int(v[0]))
-            cb_disc.set(v[1])
+            id_disc, id_prof = self.db.obter_vinculos_turma(int(v[0]))
+            cb_disc.set(next((r for r, i in mapa_disc.items() if i == id_disc), ''))
             ent_alu.delete(0, tk.END)
             ent_alu.insert(0, v[3].replace(" vagas", ""))
-            cb_prof.set(v[4])
+            cb_prof.set(next((r for r, i in mapa_prof.items() if i == id_prof), ''))
 
         def excluir():
             sel = tv.focus()
@@ -836,11 +859,12 @@ class AppController:
 
         def carregar_combos():
             mapa_aluno.clear()
-            mapa_aluno.update({f"{a[2]} {a[3]} ({a[1]})": a[0] for a in self.db.listar_alunos()})
+            mapa_aluno.update(rotulos_unicos((a[0], f"{a[2]} {a[3]} ({a[1]})") for a in self.db.listar_alunos()))
             cb_aluno['values'] = list(mapa_aluno.keys())
 
             mapa_turma.clear()
-            mapa_turma.update({f"{t[1]} ({t[3]} cr.) — Prof. {t[2]}": t[0] for t in self.db.listar_turmas_resumo()})
+            mapa_turma.update(rotulos_unicos(
+                (t[0], f"{t[1]} ({t[3]} cr.) — Prof. {t[2]}") for t in self.db.listar_turmas_resumo()))
             cb_turma['values'] = list(mapa_turma.keys())
 
         def recarregar():
@@ -928,11 +952,13 @@ class AppController:
                 score = round((atendidos / len(self.motor.grade_rascunho)) * 100, 2)
                 self.motor.score_qualidade = score
                 lbl_qualidade.config(text=f"Qualidade: {score}% das preferências atendidas")
+            else:
+                lbl_qualidade.config(text="Qualidade: --%")
 
         def processar_algoritmo():
             sucesso, msg = self.motor.gerar_grade_rascunho()
+            recarregar_tabela_rascunho()
             if sucesso:
-                recarregar_tabela_rascunho()
                 messagebox.showinfo("Sucesso", msg)
             else:
                 messagebox.showwarning("Aviso", msg)
@@ -947,25 +973,30 @@ class AppController:
             aloc_atual = self.motor.grade_rascunho[idx_memoria]
 
             _, salas_map, _, horarios_map, _ = self.db.obter_mapas_rascunho()
-            inv_salas = {label: s_id for s_id, label in salas_map.items()}
-            inv_horarios = {label: h_id for h_id, label in horarios_map.items()}
+            inv_salas = rotulos_unicos(salas_map.items())
+            inv_horarios = rotulos_unicos(horarios_map.items())
+            rotulo_sala = {s_id: rotulo for rotulo, s_id in inv_salas.items()}
+            rotulo_horario = {h_id: rotulo for rotulo, h_id in inv_horarios.items()}
 
             modal = tk.Toplevel(self.root)
             modal.title("Ajuste Manual da Grade")
             modal.geometry("380x260")
             modal.configure(bg="white")
+            modal.transient(self.root)
+            modal.wait_visibility()
+            modal.grab_set()
 
             tk.Label(modal, text=f"Disciplina: {valores[1]}", bg="white", font=("Arial", 11, "bold")).pack(pady=(15, 5))
             tk.Label(modal, text=f"Professor: {valores[3]}", bg="white", fg="#4B5563").pack(pady=(0, 12))
 
             tk.Label(modal, text="Novo Dia e Horário:", bg="white").pack()
             cb_h = ttk.Combobox(modal, values=list(inv_horarios.keys()), width=38, state="readonly")
-            cb_h.set(horarios_map.get(aloc_atual["id_horario"], ""))
+            cb_h.set(rotulo_horario.get(aloc_atual["id_horario"], ""))
             cb_h.pack(pady=5)
 
             tk.Label(modal, text="Nova Sala:", bg="white").pack()
             cb_s = ttk.Combobox(modal, values=list(inv_salas.keys()), width=38, state="readonly")
-            cb_s.set(salas_map.get(aloc_atual["id_sala"], ""))
+            cb_s.set(rotulo_sala.get(aloc_atual["id_sala"], ""))
             cb_s.pack(pady=5)
 
             def confirmar_ajuste():
@@ -973,10 +1004,11 @@ class AppController:
                 ns = inv_salas.get(cb_s.get())
                 if not nh or not ns:
                     return
-                conflito = self.motor._checar_conflito_memoria(nh, ns, aloc_atual['id_prof'])
-                if conflito and (nh != aloc_atual['id_horario'] or ns != aloc_atual['id_sala']):
-                    messagebox.showerror("Erro", "Conflito! Sala ou Professor já ocupados neste horário.")
-                    return
+                if (nh, ns) != (aloc_atual['id_horario'], aloc_atual['id_sala']):
+                    erro = self.motor.validar_ajuste(idx_memoria, nh, ns)
+                    if erro:
+                        messagebox.showerror("Ajuste inválido", erro, parent=modal)
+                        return
                 self.motor.grade_rascunho[idx_memoria]["id_horario"] = nh
                 self.motor.grade_rascunho[idx_memoria]["id_sala"] = ns
                 recarregar_tabela_rascunho()
@@ -996,6 +1028,7 @@ class AppController:
         tk.Button(btn_frame, text="1. Gerar Rascunho", command=processar_algoritmo, bg="#3B82F6", fg="white", relief="flat").pack(side="left", padx=5)
         tk.Button(btn_frame, text="2. Ajustar Selecionada", command=ajustar_manualmente, bg="#F59E0B", fg="white", relief="flat").pack(side="left", padx=5)
         tk.Button(btn_frame, text="3. Validar e Gravar", command=confirmar_e_salvar, bg="#10B981", fg="white", relief="flat").pack(side="left", padx=5)
+        recarregar_tabela_rascunho()
 
     # ==========================================
     # TELAS DO PROFESSOR E CONSULTA OFICIAL
@@ -1209,8 +1242,11 @@ class AppController:
             if len(bloqueados_set) >= len(horarios) and len(horarios) > 0:
                 messagebox.showwarning("Aviso", "Você bloqueou todos os horários da semana. Libere ao menos um horário.")
                 return
-            self.db.salvar_disponibilidade_completa_prof(prof_id, preferidos_set, bloqueados_set)
-            messagebox.showinfo("Salvo", "Preferências e indisponibilidades salvas com sucesso!")
+            ok, msg = self.db.salvar_disponibilidade_completa_prof(prof_id, preferidos_set, bloqueados_set)
+            if ok:
+                messagebox.showinfo("Salvo", msg)
+            else:
+                messagebox.showwarning("Aviso", msg)
 
         tk.Button(
             self.content, text="Salvar Disponibilidade e Preferências", command=salvar_tudo,
